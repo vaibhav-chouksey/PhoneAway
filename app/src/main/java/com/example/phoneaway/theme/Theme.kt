@@ -1,43 +1,39 @@
 package com.example.phoneaway.theme
 
-import android.os.Build
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 
-private val DarkColorScheme = darkColorScheme(
-    primary = ElectricViolet,
+private val LightColorScheme = lightColorScheme(
+    primary = OceanBlue,
     onPrimary = TextOnPrimary,
-    primaryContainer = ElectricVioletDark,
-    onPrimaryContainer = ElectricVioletLight,
-    secondary = NeonCyan,
-    onSecondary = SpaceBlack,
-    secondaryContainer = NeonCyanDark,
-    onSecondaryContainer = NeonCyanLight,
-    tertiary = WarmCoral,
-    onTertiary = TextOnPrimary,
-    tertiaryContainer = WarmCoralDark,
-    onTertiaryContainer = WarmCoralLight,
-    background = SpaceBlack,
+    primaryContainer = MistBlue,
+    onPrimaryContainer = OceanBlueDark,
+    secondary = FreshMint,
+    onSecondary = Ink,
+    secondaryContainer = FreshMintSoft,
+    onSecondaryContainer = Ink,
+    tertiary = HappyYellow,
+    onTertiary = Ink,
+    tertiaryContainer = HappyYellowSoft,
+    onTertiaryContainer = Ink,
+    background = SkyBackground,
     onBackground = TextPrimary,
-    surface = CardDark,
+    surface = CloudWhite,
     onSurface = TextPrimary,
-    surfaceVariant = CardSurface,
+    surfaceVariant = SoftBlue,
     onSurfaceVariant = TextSecondary,
-    outline = GlassBorder,
+    outline = BorderSoft,
     error = RubyRed,
     onError = TextOnPrimary,
 )
 
-// Always use dark theme for this app
 @Composable
 fun PhoneAwayTheme(
     content: @Composable () -> Unit,
 ) {
     MaterialTheme(
-        colorScheme = DarkColorScheme,
+        colorScheme = LightColorScheme,
         typography = Typography,
         content = content
     )

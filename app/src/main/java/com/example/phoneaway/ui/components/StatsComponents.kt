@@ -1,6 +1,7 @@
 package com.example.phoneaway.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,7 +11,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -21,12 +21,15 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.phoneaway.theme.CardSurface
-import com.example.phoneaway.theme.GlassWhite
-import com.example.phoneaway.theme.GoldenAmber
-import com.example.phoneaway.theme.NeonCyan
-import com.example.phoneaway.theme.TextMuted
-import com.example.phoneaway.theme.TextSecondary
+import com.example.phoneaway.theme.BorderSoft
+import com.example.phoneaway.theme.CloudWhite
+import com.example.phoneaway.theme.FreshMint
+import com.example.phoneaway.theme.HappyYellow
+import com.example.phoneaway.theme.Ink
+import com.example.phoneaway.theme.InkMuted
+import com.example.phoneaway.theme.InkSoft
+import com.example.phoneaway.theme.MistBlue
+import com.example.phoneaway.theme.OceanBlue
 
 @Composable
 fun StatsRow(
@@ -40,24 +43,9 @@ fun StatsRow(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        StatCard(
-            label = "Today",
-            value = formatDuration(todayTotalSeconds),
-            color = NeonCyan,
-            modifier = Modifier.weight(1f)
-        )
-        StatCard(
-            label = "Sessions",
-            value = "$sessionCount",
-            color = Color(0xFF7C5CFC),
-            modifier = Modifier.weight(1f)
-        )
-        StatCard(
-            label = "Best",
-            value = formatDuration(longestSeconds),
-            color = GoldenAmber,
-            modifier = Modifier.weight(1f)
-        )
+        StatCard("Today", formatDuration(todayTotalSeconds), OceanBlue, Modifier.weight(1f))
+        StatCard("Sessions", "$sessionCount", FreshMint, Modifier.weight(1f))
+        StatCard("Best", formatDuration(longestSeconds), HappyYellow, Modifier.weight(1f))
     }
 }
 
@@ -70,24 +58,15 @@ fun StatCard(
 ) {
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(CardSurface)
-            .background(GlassWhite)
+            .clip(RoundedCornerShape(18.dp))
+            .background(CloudWhite)
+            .border(1.dp, BorderSoft, RoundedCornerShape(18.dp))
             .padding(vertical = 14.dp, horizontal = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text(
-            text = value,
-            fontSize = 20.sp,
-            fontWeight = FontWeight.Bold,
-            color = color
-        )
+        Text(value, fontSize = 19.sp, fontWeight = FontWeight.Black, color = color)
         Spacer(Modifier.height(2.dp))
-        Text(
-            text = label,
-            fontSize = 11.sp,
-            color = TextMuted
-        )
+        Text(label, fontSize = 11.sp, color = InkMuted)
     }
 }
 
@@ -109,26 +88,26 @@ fun GoalProgressBar(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = if (isComplete) "🎉 Daily goal complete!" else "Daily goal",
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = if (isComplete) NeonCyan else TextSecondary
+                text = if (isComplete) "Daily goal complete" else "Daily goal",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                color = Ink
             )
             Text(
-                text = "$progressPercent% of ${goalTotalMinutes}min",
+                text = "$progressPercent% of ${goalTotalMinutes}m",
                 fontSize = 12.sp,
-                color = TextMuted
+                color = InkSoft
             )
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(10.dp))
         LinearProgressIndicator(
             progress = { progress },
             modifier = Modifier
                 .fillMaxWidth()
-                .height(6.dp)
-                .clip(RoundedCornerShape(3.dp)),
-            color = if (isComplete) NeonCyan else Color(0xFF7C5CFC),
-            trackColor = Color(0xFF222648),
+                .height(8.dp)
+                .clip(RoundedCornerShape(4.dp)),
+            color = if (isComplete) FreshMint else OceanBlue,
+            trackColor = MistBlue,
             strokeCap = StrokeCap.Round,
         )
     }

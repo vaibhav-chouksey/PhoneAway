@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -27,13 +26,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.phoneaway.theme.ElectricViolet
-import com.example.phoneaway.theme.ElectricVioletMuted
-import com.example.phoneaway.theme.GradientEnd
-import com.example.phoneaway.theme.GradientStart
-import com.example.phoneaway.theme.NeonCyan
-import com.example.phoneaway.theme.TextMuted
-import com.example.phoneaway.theme.TextSecondary
+import com.example.phoneaway.theme.FreshMint
+import com.example.phoneaway.theme.HappyYellow
+import com.example.phoneaway.theme.Ink
+import com.example.phoneaway.theme.InkMuted
+import com.example.phoneaway.theme.MistBlue
+import com.example.phoneaway.theme.OceanBlue
 
 @Composable
 fun TimerDisplay(
@@ -46,55 +44,42 @@ fun TimerDisplay(
     val hours = elapsedSeconds / 3600
     val minutes = (elapsedSeconds % 3600) / 60
     val seconds = elapsedSeconds % 60
-
     val timeText = if (hours > 0) {
         "%02d:%02d:%02d".format(hours, minutes, seconds)
     } else {
         "%02d:%02d".format(minutes, seconds)
     }
 
-    // Progress arc: 0..1 based on goal or 60-min loop
     val loopDuration = if (goalSeconds > 0) goalSeconds.toFloat() else 3600f
     val rawProgress = (elapsedSeconds % loopDuration) / loopDuration
     val progress by animateFloatAsState(
-        targetValue = if (isActive) rawProgress.toFloat() else 0f,
+        targetValue = if (isActive) rawProgress else 0f,
         animationSpec = tween(600),
         label = "progress"
     )
 
-    // Pulse glow when active
     val infiniteTransition = rememberInfiniteTransition(label = "pulse")
     val glowAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.3f,
-        targetValue = 0.8f,
+        initialValue = 0.18f,
+        targetValue = 0.42f,
         animationSpec = infiniteRepeatable(tween(1200, easing = LinearEasing), RepeatMode.Reverse),
         label = "glowAlpha"
     )
 
-    val trackColor = ElectricVioletMuted
-    val arcColors = listOf(GradientStart, GradientEnd)
-    val glowColor = ElectricViolet.copy(alpha = if (isActive) glowAlpha else 0f)
-
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = modifier.size(size)
-    ) {
-        // Draw ring
+    Box(contentAlignment = Alignment.Center, modifier = modifier.size(size)) {
         Canvas(modifier = Modifier.size(size)) {
             val strokeWidth = 14.dp.toPx()
             val radius = (size.toPx() / 2) - strokeWidth
 
-            // Background track
             drawCircle(
-                color = trackColor,
+                color = MistBlue,
                 radius = radius,
                 style = Stroke(strokeWidth)
             )
 
-            // Glow behind the arc
             if (isActive) {
                 drawArc(
-                    color = glowColor,
+                    color = FreshMint.copy(alpha = glowAlpha),
                     startAngle = -90f,
                     sweepAngle = 360f * progress,
                     useCenter = false,
@@ -102,9 +87,8 @@ fun TimerDisplay(
                 )
             }
 
-            // Progress arc
             drawArc(
-                brush = Brush.sweepGradient(arcColors),
+                brush = Brush.sweepGradient(listOf(OceanBlue, FreshMint, HappyYellow, OceanBlue)),
                 startAngle = -90f,
                 sweepAngle = 360f * progress,
                 useCenter = false,
@@ -112,21 +96,21 @@ fun TimerDisplay(
             )
         }
 
-        // Center content
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
                 text = timeText,
-                fontSize = if (hours > 0) 36.sp else 48.sp,
-                fontWeight = FontWeight.Bold,
-                color = if (isActive) Color.White else TextMuted,
-                letterSpacing = 2.sp
+                fontSize = if (hours > 0) 34.sp else 46.sp,
+                fontWeight = FontWeight.Black,
+                color = if (isActive) Ink else InkMuted,
+                letterSpacing = 0.sp
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = if (isActive) "away 📵" else "idle",
+                text = if (isActive) "away time" else "idle",
                 fontSize = 14.sp,
-                color = if (isActive) NeonCyan else TextMuted,
-                letterSpacing = 1.sp
+                color = if (isActive) FreshMint else InkMuted,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.sp
             )
         }
     }

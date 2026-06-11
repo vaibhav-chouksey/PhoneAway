@@ -2,22 +2,22 @@ package com.example.phoneaway.data.model
 
 enum class SessionCategory(
     val displayName: String,
-    val emoji: String
+    val shortCode: String
 ) {
-    GENERAL("General", "📱"),
-    STUDY("Study", "📚"),
-    WORK("Work", "💼"),
-    EXERCISE("Exercise", "🏃"),
-    MEDITATION("Meditation", "🧘"),
-    SLEEP("Sleep", "😴"),
-    SOCIAL("Social", "👥"),
-    OUTDOORS("Outdoors", "🌳"),
-    MEAL("Meal", "🍽️"),
-    READING("Reading", "📖");
+    GENERAL("General", "GN"),
+    STUDY("Study", "ST"),
+    WORK("Work", "WK"),
+    EXERCISE("Exercise", "EX"),
+    MEDITATION("Meditation", "MD"),
+    SLEEP("Sleep", "SL"),
+    SOCIAL("Social", "SO"),
+    OUTDOORS("Outdoors", "OD"),
+    MEAL("Meal", "ML"),
+    READING("Reading", "RD");
 
     companion object {
         fun fromName(name: String): SessionCategory {
-            return entries.find { it.name == name } ?: GENERAL
+            return entries.find { it.name == name || it.displayName.equals(name, ignoreCase = true) } ?: GENERAL
         }
     }
 }
