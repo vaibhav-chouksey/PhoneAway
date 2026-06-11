@@ -1,27 +1,19 @@
-package com.example.phoneaway.ui.main
+package com.example.phoneaway
 
-import com.example.phoneaway.data.DataRepository
-import junit.framework.TestCase.assertEquals
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.test.runTest
+import com.example.phoneaway.data.model.SessionCategory
+import org.junit.Assert.assertEquals
 import org.junit.Test
 
-class MainScreenViewModelTest {
-  @Test
-  fun uiState_initiallyLoading() = runTest {
-    val viewModel = MainScreenViewModel(FakeMyModelRepository())
-    assertEquals(viewModel.uiState.first(), MainScreenUiState.Loading)
-  }
+class SessionCategoryTest {
+    @Test
+    fun testSessionCategoryFromName() {
+        val category = SessionCategory.fromName("STUDY")
+        assertEquals(SessionCategory.STUDY, category)
+    }
 
-  @Test
-  fun uiState_onItemSaved_isDisplayed() = runTest {
-    val viewModel = MainScreenViewModel(FakeMyModelRepository())
-    assertEquals(viewModel.uiState.first(), MainScreenUiState.Loading)
-  }
-}
-
-private class FakeMyModelRepository : DataRepository {
-  override val data: Flow<List<String>> = flow { emit(listOf("Sample")) }
+    @Test
+    fun testSessionCategoryFromInvalidNameDefaultsToGeneral() {
+        val category = SessionCategory.fromName("INVALID")
+        assertEquals(SessionCategory.GENERAL, category)
+    }
 }

@@ -1,12 +1,4 @@
 package com.example.phoneaway.data
 
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flow
-
-interface DataRepository {
-  val data: Flow<List<String>>
-}
-
-class DefaultDataRepository : DataRepository {
-  override val data: Flow<List<String>> = flow { emit(listOf("Android")) }
-}
+// Legacy template file — superseded by Room database + DataStore in data/db and data/preferences.
+// Retained as an empty file to avoid any accidental references.

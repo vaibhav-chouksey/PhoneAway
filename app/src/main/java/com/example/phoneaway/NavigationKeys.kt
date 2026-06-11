@@ -1,6 +1,3 @@
 package com.example.phoneaway
 
-import androidx.navigation3.runtime.NavKey
-import kotlinx.serialization.Serializable
-
-@Serializable data object Main : NavKey
+// NavigationKeys kept for future screen expansion (e.g. Stats history, Settings)
