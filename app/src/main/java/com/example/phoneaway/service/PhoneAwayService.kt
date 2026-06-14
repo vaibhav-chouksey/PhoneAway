@@ -10,14 +10,13 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Binder
+import android.os.Build
 import android.os.IBinder
-import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import com.example.phoneaway.MainActivity
 import com.example.phoneaway.R
 import com.example.phoneaway.data.db.PhoneAwayDao
 import com.example.phoneaway.data.db.PhoneAwaySession
-import com.example.phoneaway.data.db.UserGoal
 import com.example.phoneaway.data.preferences.UserPreferences
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
@@ -31,7 +30,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
 
 @AndroidEntryPoint
@@ -56,6 +59,9 @@ class PhoneAwayService : Service() {
     private val _phoneUseSeconds = MutableStateFlow(0L)
     val phoneUseSeconds: StateFlow<Long> = _phoneUseSeconds.asStateFlow()
 
+    // Mutex prevents race condition: onScreenOff sets currentSessionId asynchronously
+    // while onUserPresent reads it synchronously. Locking both operations is safe.
+    private val sessionMutex = Mutex()
     private var currentSessionId: Long? = null
     private var screenOffTimestamp: Long = 0L
     private var warningShown = false
@@ -92,13 +98,17 @@ class PhoneAwayService : Service() {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannels()
-        registerReceiver(
-            screenStateReceiver,
-            IntentFilter().apply {
-                addAction(Intent.ACTION_SCREEN_OFF)
-                addAction(Intent.ACTION_USER_PRESENT)
-            }
-        )
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
+        // Bug fix #4: RECEIVER_NOT_EXPORTED required on API 33+ for non-system broadcasts
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(screenStateReceiver, filter, RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            registerReceiver(screenStateReceiver, filter)
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -124,21 +134,25 @@ class PhoneAwayService : Service() {
         _elapsedSeconds.value = 0L
         screenOffTimestamp = System.currentTimeMillis()
 
-        // Insert new session in DB
+        // Bug fix #2: Use mutex so onUserPresent always sees a valid currentSessionId
+        // even if the user unlocks very quickly after locking.
         serviceScope.launch {
-            val category = userPreferences.selectedCategory.first()
-            val session = PhoneAwaySession(
-                startTime = screenOffTimestamp,
-                category = category
-            )
-            currentSessionId = dao.insertSession(session)
+            sessionMutex.withLock {
+                val category = userPreferences.selectedCategory.first()
+                val session = PhoneAwaySession(
+                    startTime = screenOffTimestamp,
+                    category = category
+                )
+                currentSessionId = dao.insertSession(session)
+            }
         }
 
         // Start counting
         timerJob = serviceScope.launch {
             while (true) {
                 delay(1000)
-                _elapsedSeconds.value += 1
+                // Use atomic update pattern
+                _elapsedSeconds.update { it + 1L }
             }
         }
 
@@ -154,18 +168,20 @@ class PhoneAwayService : Service() {
         val duration = _elapsedSeconds.value
         _isPhoneAway.value = false
 
-        // Save session
-        val sessionId = currentSessionId
-        if (sessionId != null && duration > 0) {
-            serviceScope.launch {
-                dao.endSession(sessionId, System.currentTimeMillis())
-                userPreferences.setLastSessionDuration(duration)
-                _lastSessionDuration.value = duration
+        // Bug fix #2: Acquire mutex to guarantee currentSessionId was fully written by onScreenOff.
+        serviceScope.launch {
+            sessionMutex.withLock {
+                val sessionId = currentSessionId
+                if (sessionId != null && duration > 0) {
+                    dao.endSession(sessionId, System.currentTimeMillis())
+                    userPreferences.setLastSessionDuration(duration)
+                    _lastSessionDuration.value = duration
+                }
+                currentSessionId = null
             }
         }
-        currentSessionId = null
 
-        // Reset and show idle notification
+        // Reset elapsed and show idle notification
         _elapsedSeconds.value = 0L
         val nm = getSystemService(NotificationManager::class.java)
         nm.notify(NOTIFICATION_ID, createIdleNotification())
@@ -176,7 +192,7 @@ class PhoneAwayService : Service() {
         phoneUseTimerJob = serviceScope.launch {
             while (true) {
                 delay(1000)
-                _phoneUseSeconds.value += 1
+                _phoneUseSeconds.update { it + 1L }
                 checkPhoneUseWarning()
             }
         }
@@ -276,10 +292,12 @@ class PhoneAwayService : Service() {
         phoneUseTimerJob?.cancel()
         try {
             unregisterReceiver(screenStateReceiver)
-        } catch (_: Exception) {}
-        serviceScope.cancel()
-        serviceScope.launch {
+        } catch (_: IllegalArgumentException) {}
+        // Bug fix #1: Save tracking state BEFORE cancelling the scope.
+        // Previously, serviceScope.launch after serviceScope.cancel() silently did nothing.
+        runBlocking {
             userPreferences.setTrackingEnabled(false)
         }
+        serviceScope.cancel()
     }
 }

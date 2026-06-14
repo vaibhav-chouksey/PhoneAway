@@ -120,7 +120,7 @@ class HomeViewModel @Inject constructor(
         }
     }
 
-    fun saveGoal(dailyMinutes: Int, sessionMinutes: Int, warningMinutes: Int) {
+    fun saveGoal(dailyMinutes: Int, sessionMinutes: Int, warningMinutes: Int, category: String) {
         viewModelScope.launch {
             dao.deactivateAllGoals()
             dao.insertGoal(
@@ -128,6 +128,7 @@ class HomeViewModel @Inject constructor(
                     dailyTargetMinutes = dailyMinutes,
                     sessionTargetMinutes = sessionMinutes,
                     warningAfterMinutes = warningMinutes,
+                    category = category
                 )
             )
         }
@@ -174,28 +175,38 @@ class HomeViewModel @Inject constructor(
         }.timeInMillis
 
         viewModelScope.launch {
-            dao.getRecentSessions(15).collect { sessions ->
+            // Load enough sessions for meaningful filtering in HistoryTab and InsightsTab.
+            // 200 sessions covers >6 months of daily usage comfortably.
+            dao.getRecentSessions(200).collect { sessions ->
                 _uiState.value = _uiState.value.copy(recentSessions = sessions)
             }
         }
-        viewModelScope.launch {
-            dao.getTotalDurationSince(todayMidnight).collect { total ->
-                _uiState.value = _uiState.value.copy(todayTotalSeconds = total ?: 0L)
-            }
-        }
-        viewModelScope.launch {
-            dao.getSessionCountSince(todayMidnight).collect { count ->
-                _uiState.value = _uiState.value.copy(todaySessionCount = count)
-            }
-        }
-        viewModelScope.launch {
-            dao.getLongestSessionSince(todayMidnight).collect { longest ->
-                _uiState.value = _uiState.value.copy(todayLongestSeconds = longest ?: 0L)
-            }
-        }
+        var statsJobs: List<kotlinx.coroutines.Job>? = null
         viewModelScope.launch {
             dao.getActiveGoal().collect { goal ->
                 _uiState.value = _uiState.value.copy(activeGoal = goal)
+                
+                // Cancel previous category stats collectors
+                statsJobs?.forEach { it.cancel() }
+                
+                val category = goal?.category ?: "GENERAL"
+                statsJobs = listOf(
+                    viewModelScope.launch {
+                        dao.getTotalDurationSince(todayMidnight, category).collect { total ->
+                            _uiState.value = _uiState.value.copy(todayTotalSeconds = total ?: 0L)
+                        }
+                    },
+                    viewModelScope.launch {
+                        dao.getSessionCountSince(todayMidnight, category).collect { count ->
+                            _uiState.value = _uiState.value.copy(todaySessionCount = count)
+                        }
+                    },
+                    viewModelScope.launch {
+                        dao.getLongestSessionSince(todayMidnight, category).collect { longest ->
+                            _uiState.value = _uiState.value.copy(todayLongestSeconds = longest ?: 0L)
+                        }
+                    }
+                )
             }
         }
         viewModelScope.launch {

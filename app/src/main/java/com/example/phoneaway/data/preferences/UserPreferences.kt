@@ -24,6 +24,7 @@ class UserPreferences @Inject constructor(private val context: Context) {
         val SELECTED_CATEGORY = stringPreferencesKey("selected_category")
         val CURRENT_STREAK = longPreferencesKey("current_streak")
         val LAST_GOAL_MET_DATE = stringPreferencesKey("last_goal_met_date")
+        val HAS_SEEN_ONBOARDING = booleanPreferencesKey("has_seen_onboarding")
     }
 
     val isTrackingEnabled: Flow<Boolean> = context.dataStore.data.map { prefs ->
@@ -44,6 +45,10 @@ class UserPreferences @Inject constructor(private val context: Context) {
 
     val lastGoalMetDate: Flow<String> = context.dataStore.data.map { prefs ->
         prefs[LAST_GOAL_MET_DATE] ?: ""
+    }
+
+    val hasSeenOnboarding: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[HAS_SEEN_ONBOARDING] ?: false
     }
 
     suspend fun setTrackingEnabled(enabled: Boolean) {
@@ -73,6 +78,12 @@ class UserPreferences @Inject constructor(private val context: Context) {
     suspend fun setLastGoalMetDate(date: String) {
         context.dataStore.edit { prefs ->
             prefs[LAST_GOAL_MET_DATE] = date
+        }
+    }
+
+    suspend fun setHasSeenOnboarding(seen: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[HAS_SEEN_ONBOARDING] = seen
         }
     }
 }

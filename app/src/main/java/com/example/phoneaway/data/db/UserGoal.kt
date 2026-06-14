@@ -9,6 +9,7 @@ data class UserGoal(
     val dailyTargetMinutes: Int = 120,
     val sessionTargetMinutes: Int = 30,
     val warningAfterMinutes: Int = 15,
+    val category: String = "GENERAL",
     val isActive: Boolean = true,
     val createdAt: Long = System.currentTimeMillis()
 )

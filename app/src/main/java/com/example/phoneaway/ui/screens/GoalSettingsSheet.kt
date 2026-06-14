@@ -38,18 +38,20 @@ import com.example.phoneaway.theme.InkMuted
 import com.example.phoneaway.theme.InkSoft
 import com.example.phoneaway.theme.MistBlue
 import com.example.phoneaway.theme.OceanBlue
+import com.example.phoneaway.ui.components.SessionCategoryDropdown
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GoalSettingsSheet(
     sheetState: SheetState,
     currentGoal: UserGoal?,
-    onSave: (dailyMinutes: Int, sessionMinutes: Int, warningMinutes: Int) -> Unit,
+    onSave: (dailyMinutes: Int, sessionMinutes: Int, warningMinutes: Int, category: String) -> Unit,
     onDismiss: () -> Unit
 ) {
     var dailyMinutes by remember { mutableStateOf(currentGoal?.dailyTargetMinutes?.toString() ?: "120") }
     var sessionMinutes by remember { mutableStateOf(currentGoal?.sessionTargetMinutes?.toString() ?: "30") }
     var warningMinutes by remember { mutableStateOf(currentGoal?.warningAfterMinutes?.toString() ?: "15") }
+    var targetCategory by remember { mutableStateOf(currentGoal?.category ?: "GENERAL") }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -64,8 +66,17 @@ fun GoalSettingsSheet(
         ) {
             Text("Set Goal", fontSize = 24.sp, fontWeight = FontWeight.Black, color = Ink)
             Spacer(Modifier.height(4.dp))
-            Text("Tune the targets that shape your phone-away habit.", fontSize = 14.sp, color = InkSoft)
-            Spacer(Modifier.height(22.dp))
+            Text("Tune targets that shape your phone-away habit.", fontSize = 14.sp, color = InkSoft)
+            Spacer(Modifier.height(20.dp))
+
+            Text("Goal session type", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Ink)
+            Spacer(Modifier.height(6.dp))
+            SessionCategoryDropdown(
+                selectedCategoryName = targetCategory,
+                onCategorySelected = { targetCategory = it.name },
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(14.dp))
 
             GoalField(
                 label = "Daily away target",
@@ -98,7 +109,7 @@ fun GoalSettingsSheet(
                         val d = dailyMinutes.toIntOrNull()?.coerceIn(1, 1440) ?: 120
                         val s = sessionMinutes.toIntOrNull()?.coerceIn(1, 480) ?: 30
                         val w = warningMinutes.toIntOrNull()?.coerceIn(1, 240) ?: 15
-                        onSave(d, s, w)
+                        onSave(d, s, w, targetCategory)
                         onDismiss()
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = HappyYellow, contentColor = Ink),

@@ -5,6 +5,7 @@ plugins {
   alias(libs.plugins.kotlin.serialization)
   alias(libs.plugins.hilt)
   alias(libs.plugins.ksp)
+  alias(libs.plugins.google.services)
 }
 
 android {
@@ -20,7 +21,7 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
@@ -41,6 +42,8 @@ android {
       }
     }
 }
+
+
 
 kotlin {
     jvmToolchain(17)
@@ -86,8 +89,19 @@ dependencies {
   // DataStore
   implementation(libs.androidx.datastore.preferences)
 
-  // Serialization
+  // Serialization (used for Firestore data mapping)
   implementation(libs.kotlinx.serialization.json)
+
+  // ── Firebase ────────────────────────────────────────────────────────────
+  implementation(platform(libs.firebase.bom))
+  implementation(libs.firebase.auth.ktx)
+  implementation(libs.firebase.firestore.ktx)
+
+  // ── Google Sign-In / Credential Manager ─────────────────────────────────
+  implementation(libs.play.services.auth)
+  implementation(libs.credentials)
+  implementation(libs.credentials.play.services.auth)
+  implementation(libs.googleid)
 
   // Local tests
   testImplementation(libs.junit)
@@ -98,9 +112,4 @@ dependencies {
   androidTestImplementation(libs.androidx.test.ext.junit)
   androidTestImplementation(libs.androidx.test.runner)
   androidTestImplementation(libs.androidx.test.espresso.core)
-
-  // Navigation
-  implementation(libs.androidx.navigation3.ui)
-  implementation(libs.androidx.navigation3.runtime)
-  implementation(libs.androidx.lifecycle.viewmodel.navigation3)
 }

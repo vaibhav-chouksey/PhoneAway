@@ -25,14 +25,14 @@ interface PhoneAwayDao {
     @Query("SELECT * FROM phone_away_sessions WHERE endTime IS NOT NULL ORDER BY startTime DESC LIMIT :limit")
     fun getRecentSessions(limit: Int = 10): Flow<List<PhoneAwaySession>>
 
-    @Query("SELECT SUM(durationSeconds) FROM phone_away_sessions WHERE startTime >= :since AND endTime IS NOT NULL")
-    fun getTotalDurationSince(since: Long): Flow<Long?>
+    @Query("SELECT SUM(durationSeconds) FROM phone_away_sessions WHERE startTime >= :since AND endTime IS NOT NULL AND (:category = 'GENERAL' OR UPPER(category) = UPPER(:category))")
+    fun getTotalDurationSince(since: Long, category: String): Flow<Long?>
 
-    @Query("SELECT COUNT(*) FROM phone_away_sessions WHERE startTime >= :since AND endTime IS NOT NULL")
-    fun getSessionCountSince(since: Long): Flow<Int>
+    @Query("SELECT COUNT(*) FROM phone_away_sessions WHERE startTime >= :since AND endTime IS NOT NULL AND (:category = 'GENERAL' OR UPPER(category) = UPPER(:category))")
+    fun getSessionCountSince(since: Long, category: String): Flow<Int>
 
-    @Query("SELECT MAX(durationSeconds) FROM phone_away_sessions WHERE startTime >= :since AND endTime IS NOT NULL")
-    fun getLongestSessionSince(since: Long): Flow<Long?>
+    @Query("SELECT MAX(durationSeconds) FROM phone_away_sessions WHERE startTime >= :since AND endTime IS NOT NULL AND (:category = 'GENERAL' OR UPPER(category) = UPPER(:category))")
+    fun getLongestSessionSince(since: Long, category: String): Flow<Long?>
 
     @Query("SELECT * FROM phone_away_sessions WHERE endTime IS NOT NULL ORDER BY startTime DESC LIMIT 1")
     fun getLastCompletedSession(): Flow<PhoneAwaySession?>
