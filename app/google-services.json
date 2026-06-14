@@ -1,0 +1,44 @@
+{
+  "_INSTRUCTIONS": [
+    "IMPORTANT: This is a placeholder file. Replace it with the real google-services.json",
+    "from your Firebase project before building.",
+    "",
+    "Steps to get the real file:",
+    "1. Go to https://console.firebase.google.com",
+    "2. Create a new project (or select existing one)",
+    "3. Click 'Add app' → Android",
+    "4. Package name: com.example.phoneaway",
+    "5. Download the google-services.json",
+    "6. Replace THIS file with that downloaded file",
+    "7. Also copy your Web Client ID into AuthViewModel.WEB_CLIENT_ID",
+    "",
+    "NOTE: Never commit the real google-services.json to a public repository.",
+    "Add 'google-services.json' to your .gitignore file."
+  ],
+  "project_info": {
+    "project_number": "YOUR_PROJECT_NUMBER",
+    "project_id": "your-firebase-project-id",
+    "storage_bucket": "your-firebase-project-id.appspot.com"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "YOUR_MOBILESDK_APP_ID",
+        "android_client_info": {
+          "package_name": "com.example.phoneaway"
+        }
+      },
+      "api_key": [
+        {
+          "current_key": "YOUR_API_KEY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
