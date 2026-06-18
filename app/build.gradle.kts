@@ -89,6 +89,15 @@ dependencies {
   // DataStore
   implementation(libs.androidx.datastore.preferences)
 
+  // WorkManager + Hilt integration
+  implementation(libs.androidx.work.runtime.ktx)
+  implementation(libs.androidx.hilt.work)
+  ksp(libs.androidx.hilt.compiler)
+
+  // Jetpack Glance widget
+  implementation(libs.glance.appwidget)
+  implementation(libs.glance.material3)
+
   // Serialization (used for Firestore data mapping)
   implementation(libs.kotlinx.serialization.json)
 

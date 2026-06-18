@@ -30,6 +30,7 @@ import com.example.phoneaway.theme.InkMuted
 import com.example.phoneaway.theme.InkSoft
 import com.example.phoneaway.theme.MistBlue
 import com.example.phoneaway.theme.OceanBlue
+import com.example.phoneaway.theme.Coral
 
 @Composable
 fun StatsRow(
@@ -46,6 +47,35 @@ fun StatsRow(
         StatCard("Today", formatDuration(todayTotalSeconds), OceanBlue, Modifier.weight(1f))
         StatCard("Sessions", "$sessionCount", FreshMint, Modifier.weight(1f))
         StatCard("Best", formatDuration(longestSeconds), HappyYellow, Modifier.weight(1f))
+    }
+}
+
+@Composable
+fun StatsGrid(
+    todayTotalSeconds: Long,
+    todayUptimeSeconds: Long,
+    sessionCount: Int,
+    longestSeconds: Long,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            StatCard("Away Time", formatDuration(todayTotalSeconds), OceanBlue, Modifier.weight(1f))
+            StatCard("Phone Uptime", formatDuration(todayUptimeSeconds), Coral, Modifier.weight(1f))
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            StatCard("Sessions", "$sessionCount", FreshMint, Modifier.weight(1f))
+            StatCard("Best Session", formatDuration(longestSeconds), HappyYellow, Modifier.weight(1f))
+        }
     }
 }
 

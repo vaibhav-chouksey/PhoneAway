@@ -31,7 +31,11 @@ class BootReceiver : BroadcastReceiver() {
                         val serviceIntent = Intent(context, PhoneAwayService::class.java).apply {
                             action = PhoneAwayService.ACTION_START
                         }
-                        context.startForegroundService(serviceIntent)
+                        try {
+                            context.startForegroundService(serviceIntent)
+                        } catch (e: Exception) {
+                            e.printStackTrace()
+                        }
                     }
                 }
             } finally {

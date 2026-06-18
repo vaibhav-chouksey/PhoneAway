@@ -149,6 +149,9 @@ fun HomeScreen(
 
         WelcomeBackOverlay(
             durationSeconds = uiState.lastSessionDuration,
+            categoryName = uiState.lastSessionCategory,
+            onCategoryChanged = viewModel::updateLastSessionCategory,
+            onIgnoreSession = viewModel::ignoreLastSession,
             isVisible = uiState.showWelcomeBack,
             onDismiss = viewModel::dismissWelcomeBack,
             modifier = Modifier.fillMaxSize()

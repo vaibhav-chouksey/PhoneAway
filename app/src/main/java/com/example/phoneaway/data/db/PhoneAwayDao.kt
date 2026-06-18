@@ -19,6 +19,9 @@ interface PhoneAwayDao {
     @Query("UPDATE phone_away_sessions SET category = :category WHERE id = :id")
     suspend fun updateSessionCategory(id: Long, category: String)
 
+    @Query("UPDATE phone_away_sessions SET startTime = :newStartTime, endTime = null, durationSeconds = null WHERE id = :id")
+    suspend fun resumeSession(id: Long, newStartTime: Long)
+
     @Query("SELECT * FROM phone_away_sessions WHERE endTime IS NOT NULL ORDER BY startTime DESC")
     fun getAllCompletedSessions(): Flow<List<PhoneAwaySession>>
 

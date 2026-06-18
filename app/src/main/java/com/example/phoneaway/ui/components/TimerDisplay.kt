@@ -32,11 +32,13 @@ import com.example.phoneaway.theme.Ink
 import com.example.phoneaway.theme.InkMuted
 import com.example.phoneaway.theme.MistBlue
 import com.example.phoneaway.theme.OceanBlue
+import com.example.phoneaway.theme.Coral
 
 @Composable
 fun TimerDisplay(
     elapsedSeconds: Long,
     isActive: Boolean,
+    isPhoneAway: Boolean,
     goalSeconds: Long = 0L,
     size: Dp = 260.dp,
     modifier: Modifier = Modifier
@@ -78,8 +80,9 @@ fun TimerDisplay(
             )
 
             if (isActive) {
+                val activeGlowColor = if (isPhoneAway) FreshMint else Coral
                 drawArc(
-                    color = FreshMint.copy(alpha = glowAlpha),
+                    color = activeGlowColor.copy(alpha = glowAlpha),
                     startAngle = -90f,
                     sweepAngle = 360f * progress,
                     useCenter = false,
@@ -87,8 +90,14 @@ fun TimerDisplay(
                 )
             }
 
+            val brushColors = if (isPhoneAway) {
+                listOf(OceanBlue, FreshMint, HappyYellow, OceanBlue)
+            } else {
+                listOf(Coral, HappyYellow, Coral)
+            }
+
             drawArc(
-                brush = Brush.sweepGradient(listOf(OceanBlue, FreshMint, HappyYellow, OceanBlue)),
+                brush = Brush.sweepGradient(brushColors),
                 startAngle = -90f,
                 sweepAngle = 360f * progress,
                 useCenter = false,
@@ -106,9 +115,9 @@ fun TimerDisplay(
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = if (isActive) "away time" else "idle",
+                text = if (!isActive) "idle" else if (isPhoneAway) "away time" else "screen time",
                 fontSize = 14.sp,
-                color = if (isActive) FreshMint else InkMuted,
+                color = if (!isActive) InkMuted else if (isPhoneAway) FreshMint else Coral,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 0.sp
             )

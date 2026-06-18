@@ -29,6 +29,7 @@ object AppModule {
             "phone_away_database"
         )
         .addMigrations(MIGRATION_2_3)   // safe v2→v3: adds note, synced, remoteId columns
+        .fallbackToDestructiveMigration()
         .build()
     }
 

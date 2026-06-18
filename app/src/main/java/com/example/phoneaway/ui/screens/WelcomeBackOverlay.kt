@@ -29,17 +29,22 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.phoneaway.data.model.SessionCategory
 import com.example.phoneaway.theme.CloudWhite
 import com.example.phoneaway.theme.FreshMint
 import com.example.phoneaway.theme.HappyYellow
 import com.example.phoneaway.theme.Ink
 import com.example.phoneaway.theme.InkSoft
 import com.example.phoneaway.theme.OceanBlue
+import com.example.phoneaway.ui.components.SessionCategoryDropdown
 import com.example.phoneaway.ui.components.formatDuration
 
 @Composable
 fun WelcomeBackOverlay(
     durationSeconds: Long,
+    categoryName: String,
+    onCategoryChanged: (SessionCategory) -> Unit,
+    onIgnoreSession: () -> Unit,
     isVisible: Boolean,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
@@ -64,7 +69,8 @@ fun WelcomeBackOverlay(
                     .padding(28.dp)
                     .clip(RoundedCornerShape(28.dp))
                     .background(CloudWhite)
-                    .padding(28.dp),
+                    .padding(28.dp)
+                    .clickable(enabled = false, onClick = {}), // Prevent clicking overlay content from dismissing
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text("Welcome back", fontSize = 28.sp, fontWeight = FontWeight.Black, color = Ink, textAlign = TextAlign.Center)
@@ -74,6 +80,16 @@ fun WelcomeBackOverlay(
                 Text(formatDuration(durationSeconds), fontSize = 42.sp, fontWeight = FontWeight.Black, color = OceanBlue)
                 Spacer(Modifier.height(8.dp))
                 Text(motivationFor(durationSeconds), fontSize = 15.sp, color = FreshMint, textAlign = TextAlign.Center, fontWeight = FontWeight.Bold)
+                
+                Spacer(Modifier.height(16.dp))
+                Text("Label focus category", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = InkSoft, modifier = Modifier.align(Alignment.Start))
+                Spacer(Modifier.height(6.dp))
+                SessionCategoryDropdown(
+                    selectedCategoryName = categoryName,
+                    onCategorySelected = onCategoryChanged,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                
                 Spacer(Modifier.height(22.dp))
                 Button(
                     onClick = onDismiss,
@@ -81,6 +97,15 @@ fun WelcomeBackOverlay(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("Keep going", fontWeight = FontWeight.Bold)
+                }
+                
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = onIgnoreSession,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF7A68), contentColor = Color.White),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Ignore Session", fontWeight = FontWeight.Bold)
                 }
             }
         }

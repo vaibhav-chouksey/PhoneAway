@@ -56,6 +56,7 @@ import com.example.phoneaway.ui.components.SectionTitle
 import com.example.phoneaway.ui.components.SessionCard
 import com.example.phoneaway.ui.components.SessionCategoryDropdown
 import com.example.phoneaway.ui.components.StatsRow
+import com.example.phoneaway.ui.components.StatsGrid
 import com.example.phoneaway.ui.components.TimerDisplay
 import com.example.phoneaway.ui.home.HomeUiState
 import com.example.phoneaway.ui.home.HomeViewModel
@@ -99,11 +100,11 @@ fun DashboardTab(
         // Stats summary
         item {
             SectionTitle(title = "Today", detail = "Live progress")
-            StatsRow(
+            StatsGrid(
                 todayTotalSeconds = uiState.todayTotalSeconds,
+                todayUptimeSeconds = uiState.todayUptimeSeconds + uiState.phoneUseSeconds,
                 sessionCount = uiState.todaySessionCount,
-                longestSeconds = uiState.todayLongestSeconds,
-                goalTotalMinutes = uiState.activeGoal?.dailyTargetMinutes ?: 0
+                longestSeconds = uiState.todayLongestSeconds
             )
         }
 
@@ -213,9 +214,14 @@ private fun HeroTimerCard(
 
         Spacer(Modifier.height(10.dp))
         TimerDisplay(
-            elapsedSeconds = uiState.elapsedSeconds,
-            isActive = uiState.isPhoneAway,
-            goalSeconds = (uiState.activeGoal?.sessionTargetMinutes ?: 30) * 60L,
+            elapsedSeconds = if (uiState.isPhoneAway) uiState.elapsedSeconds else uiState.phoneUseSeconds,
+            isActive = uiState.isTrackingActive,
+            isPhoneAway = uiState.isPhoneAway,
+            goalSeconds = if (uiState.isPhoneAway) {
+                (uiState.activeGoal?.sessionTargetMinutes ?: 30) * 60L
+            } else {
+                (uiState.activeGoal?.warningAfterMinutes ?: 15) * 60L
+            },
             size = 240.dp,
             modifier = Modifier.align(Alignment.CenterHorizontally)
         )

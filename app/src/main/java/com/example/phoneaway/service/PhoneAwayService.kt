@@ -1,5 +1,6 @@
 package com.example.phoneaway.service
 
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -12,12 +13,14 @@ import android.content.IntentFilter
 import android.os.Binder
 import android.os.Build
 import android.os.IBinder
+import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import com.example.phoneaway.MainActivity
 import com.example.phoneaway.R
 import com.example.phoneaway.data.db.PhoneAwayDao
 import com.example.phoneaway.data.db.PhoneAwaySession
 import com.example.phoneaway.data.preferences.UserPreferences
+import com.example.phoneaway.widget.PhoneAwayWidget
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -32,9 +35,10 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.util.Calendar
 import javax.inject.Inject
 
 @AndroidEntryPoint
@@ -64,7 +68,18 @@ class PhoneAwayService : Service() {
     private val sessionMutex = Mutex()
     private var currentSessionId: Long? = null
     private var screenOffTimestamp: Long = 0L
-    private var warningShown = false
+    private var uptimeStartTimestamp: Long = 0L
+    private var keyguardCheckJob: Job? = null
+
+    // Repeating warnings: tracks seconds-into-uptime at which last warning fired.
+    // Reset to 0 on each screen-off (phone picked up starts fresh).
+    private var lastWarnedAtSeconds: Long = 0L
+
+    // Cached today stats for notification (refreshed every NOTIF_UPDATE_INTERVAL_SEC)
+    private var cachedTodayTotalSeconds: Long  = 0L
+    private var cachedTodaySessionCount: Int   = 0
+    private var cachedTodayLongestSeconds: Long = 0L
+    private var cachedDailyGoalSeconds: Long   = 0L   // computed from activeGoal.dailyTargetMinutes * 60
 
     companion object {
         const val CHANNEL_ID = "phone_away_tracking"
@@ -72,10 +87,15 @@ class PhoneAwayService : Service() {
         const val WARNING_CHANNEL_ID = "phone_away_warning"
         const val WARNING_CHANNEL_NAME = "Phone Usage Warning"
         const val NOTIFICATION_ID = 1
-        const val WARNING_NOTIFICATION_ID = 2
+        const val WARNING_NOTIFICATION_ID = 100 // Dynamic range starts from 100 + mins
+        const val COMPLETION_NOTIFICATION_ID = 2
 
         const val ACTION_START = "com.example.phoneaway.START"
         const val ACTION_STOP = "com.example.phoneaway.STOP"
+        const val ACTION_RESTART = "com.example.phoneaway.RESTART"
+        const val ACTION_IGNORE_SESSION = "com.example.phoneaway.IGNORE_SESSION"
+        const val EXTRA_SESSION_ID = "com.example.phoneaway.EXTRA_SESSION_ID"
+        const val NOTIF_UPDATE_INTERVAL_SEC = 60L
     }
 
     inner class LocalBinder : Binder() {
@@ -90,6 +110,26 @@ class PhoneAwayService : Service() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
                 Intent.ACTION_SCREEN_OFF -> onScreenOff()
+                Intent.ACTION_SCREEN_ON -> {
+                    val km = getSystemService(Context.KEYGUARD_SERVICE) as android.app.KeyguardManager
+                    if (!km.isKeyguardLocked) {
+                        onUserPresent()
+                    } else {
+                        keyguardCheckJob?.cancel()
+                        keyguardCheckJob = serviceScope.launch {
+                            for (i in 1..10) {
+                                delay(500)
+                                if (!km.isKeyguardLocked) {
+                                    withContext(Dispatchers.Main) {
+                                        onUserPresent()
+                                    }
+                                    break
+                                }
+                            }
+                        }
+                    }
+                    pushWidgetUpdate()
+                }
                 Intent.ACTION_USER_PRESENT -> onUserPresent()
             }
         }
@@ -100,82 +140,247 @@ class PhoneAwayService : Service() {
         createNotificationChannels()
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_USER_PRESENT)
         }
-        // Bug fix #4: RECEIVER_NOT_EXPORTED required on API 33+ for non-system broadcasts
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(screenStateReceiver, filter, RECEIVER_NOT_EXPORTED)
         } else {
             @Suppress("UnspecifiedRegisterReceiverFlag")
             registerReceiver(screenStateReceiver, filter)
         }
+        initializeTrackingState()
+    }
+
+    private fun initializeTrackingState() {
+        serviceScope.launch {
+            val isEnabled = userPreferences.isTrackingEnabled.first()
+            if (!isEnabled) return@launch
+
+            // Refresh stats once on startup
+            refreshStatsCache()
+
+            val pm = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+            val km = getSystemService(Context.KEYGUARD_SERVICE) as android.app.KeyguardManager
+            val isScreenInteractive = pm.isInteractive
+            val isLocked = km.isKeyguardLocked
+
+            withContext(Dispatchers.Main) {
+                if (!isScreenInteractive || isLocked) {
+                    // Device is locked or screen is off. Start away tracking!
+                    if (!_isPhoneAway.value) {
+                        onScreenOff()
+                    }
+                } else {
+                    // Device is unlocked and screen is on. Start phone-use timer!
+                    _isPhoneAway.value = false
+                    _elapsedSeconds.value = 0L
+                    uptimeStartTimestamp = System.currentTimeMillis()
+
+                    // Show idle notification
+                    val nm = getSystemService(NotificationManager::class.java)
+                    nm.notify(NOTIFICATION_ID, createIdleNotification())
+
+                    // Start phone-use timer
+                    startPhoneUseTimer()
+                    pushWidgetUpdate()
+                }
+            }
+        }
+    }
+
+    private fun startPhoneUseTimer(initialSeconds: Long = 0L) {
+        phoneUseTimerJob?.cancel()
+        _phoneUseSeconds.value = initialSeconds
+        lastWarnedAtSeconds = 0L
+        phoneUseTimerJob = serviceScope.launch {
+            var secondsSinceWidgetUpdate = 0L
+            while (true) {
+                delay(1000)
+                _phoneUseSeconds.update { it + 1L }
+                secondsSinceWidgetUpdate++
+
+                checkPhoneUseWarning()
+
+                if (secondsSinceWidgetUpdate >= NOTIF_UPDATE_INTERVAL_SEC) {
+                    secondsSinceWidgetUpdate = 0L
+                    updateUptimeInNotification()
+                    pushWidgetUpdate()
+                }
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
+                // Write on an independent IO scope — must NOT use runBlocking here because
+                // onStartCommand runs on the main thread; blocking it causes an ANR on any
+                // pending MotionEvent in the Activity (10-second dispatch timeout).
+                CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
+                    sessionMutex.withLock {
+                        val sessionId = currentSessionId
+                        if (sessionId != null && _elapsedSeconds.value > 0) {
+                            val endTime = System.currentTimeMillis()
+                            dao.endSession(sessionId, endTime)
+                        }
+                        currentSessionId = null
+                    }
+                    userPreferences.setTrackingEnabled(false)
+                    withContext(Dispatchers.Main) {
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        stopSelf()
+                    }
+                }
+                return START_NOT_STICKY
+            }
+            ACTION_IGNORE_SESSION -> {
+                val sessionId = intent.getLongExtra(EXTRA_SESSION_ID, -1L)
+                val nm = getSystemService(NotificationManager::class.java)
+                nm.cancel(COMPLETION_NOTIFICATION_ID)
+                CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
+                    if (sessionId != -1L) {
+                        dao.deleteSession(sessionId)
+                        val lastId = userPreferences.lastSessionId.first()
+                        if (lastId == sessionId) {
+                            userPreferences.setShowWelcomeBack(false)
+                        }
+                    }
+                    val isEnabled = userPreferences.isTrackingEnabled.first()
+                    if (!isEnabled) {
+                        stopSelf()
+                    }
+                }
                 return START_NOT_STICKY
             }
         }
-        startForeground(NOTIFICATION_ID, createIdleNotification())
-        return START_STICKY
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    createIdleNotification(),
+                    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, createIdleNotification())
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+        return START_REDELIVER_INTENT
     }
 
     private fun onScreenOff() {
+        if (_isPhoneAway.value) {
+            // Already in screen-off/away state. Do nothing.
+            return
+        }
+        keyguardCheckJob?.cancel()
+        keyguardCheckJob = null
+        uptimeStartTimestamp = 0L
+
         // Stop phone-use timer
         phoneUseTimerJob?.cancel()
+        val uptimeSessionSeconds = _phoneUseSeconds.value
         _phoneUseSeconds.value = 0L
-        warningShown = false
+        lastWarnedAtSeconds = 0L
 
-        // Start phone-away tracking
-        _isPhoneAway.value = true
-        _elapsedSeconds.value = 0L
-        screenOffTimestamp = System.currentTimeMillis()
+        if (uptimeSessionSeconds > 0) {
+            serviceScope.launch {
+                userPreferences.addUptimeSeconds(uptimeSessionSeconds)
+            }
+        }
 
-        // Bug fix #2: Use mutex so onUserPresent always sees a valid currentSessionId
-        // even if the user unlocks very quickly after locking.
+        // Start/resume phone-away tracking
         serviceScope.launch {
-            sessionMutex.withLock {
-                val category = userPreferences.selectedCategory.first()
-                val session = PhoneAwaySession(
-                    startTime = screenOffTimestamp,
-                    category = category
-                )
-                currentSessionId = dao.insertSession(session)
+            val lastSession = dao.getLastCompletedSession().first()
+            val now = System.currentTimeMillis()
+            var resumeId: Long? = null
+            var previousDurationMs = 0L
+
+            if (lastSession != null && lastSession.endTime != null) {
+                val timeSinceEnd = now - lastSession.endTime
+                if (timeSinceEnd < 60_000L) {
+                    resumeId = lastSession.id
+                    val startTime = lastSession.startTime
+                    val endTime = lastSession.endTime
+                    previousDurationMs = endTime - startTime
+                }
+            }
+
+            _isPhoneAway.value = true
+            _elapsedSeconds.value = previousDurationMs / 1000L
+
+            if (resumeId != null) {
+                val newStartTime = now - previousDurationMs
+                sessionMutex.withLock {
+                    currentSessionId = resumeId
+                    dao.resumeSession(resumeId, newStartTime)
+                }
+                screenOffTimestamp = newStartTime
+            } else {
+                screenOffTimestamp = now
+                sessionMutex.withLock {
+                    val category = userPreferences.selectedCategory.first()
+                    val session = PhoneAwaySession(
+                        startTime = screenOffTimestamp,
+                        category = category
+                    )
+                    currentSessionId = dao.insertSession(session)
+                }
+            }
+
+            // Refresh stats cache, update notification and widget
+            refreshStatsCache()
+            updateTrackingNotification()
+            pushWidgetUpdate()
+
+            // Start timer counting
+            timerJob?.cancel()
+            timerJob = serviceScope.launch {
+                var secondsSinceStatsUpdate = 0L
+                while (true) {
+                    delay(1000)
+                    _elapsedSeconds.update { it + 1L }
+                    secondsSinceStatsUpdate++
+
+                    if (secondsSinceStatsUpdate >= NOTIF_UPDATE_INTERVAL_SEC) {
+                        secondsSinceStatsUpdate = 0L
+                        refreshStatsCache()
+                        updateTrackingNotification()
+                        pushWidgetUpdate()
+                    }
+                }
             }
         }
-
-        // Start counting
-        timerJob = serviceScope.launch {
-            while (true) {
-                delay(1000)
-                // Use atomic update pattern
-                _elapsedSeconds.update { it + 1L }
-            }
-        }
-
-        // Update notification to show chronometer
-        val notification = createTrackingNotification()
-        val nm = getSystemService(NotificationManager::class.java)
-        nm.notify(NOTIFICATION_ID, notification)
     }
 
     private fun onUserPresent() {
+        if (!_isPhoneAway.value) {
+            // Already in screen-on state. Do nothing.
+            return
+        }
+        keyguardCheckJob?.cancel()
+        keyguardCheckJob = null
+        uptimeStartTimestamp = System.currentTimeMillis()
+
         // Stop phone-away timer
         timerJob?.cancel()
         val duration = _elapsedSeconds.value
         _isPhoneAway.value = false
 
-        // Bug fix #2: Acquire mutex to guarantee currentSessionId was fully written by onScreenOff.
         serviceScope.launch {
             sessionMutex.withLock {
                 val sessionId = currentSessionId
                 if (sessionId != null && duration > 0) {
-                    dao.endSession(sessionId, System.currentTimeMillis())
+                    val endTime = System.currentTimeMillis()
+                    dao.endSession(sessionId, endTime)
                     userPreferences.setLastSessionDuration(duration)
+                    userPreferences.setLastSessionId(sessionId)
+                    userPreferences.setShowWelcomeBack(true)
                     _lastSessionDuration.value = duration
+                    
+                    showCompletionNotification(sessionId, duration)
                 }
                 currentSessionId = null
             }
@@ -187,24 +392,18 @@ class PhoneAwayService : Service() {
         nm.notify(NOTIFICATION_ID, createIdleNotification())
 
         // Start phone-use timer (to warn user if they use phone too long)
-        _phoneUseSeconds.value = 0L
-        warningShown = false
-        phoneUseTimerJob = serviceScope.launch {
-            while (true) {
-                delay(1000)
-                _phoneUseSeconds.update { it + 1L }
-                checkPhoneUseWarning()
-            }
-        }
+        startPhoneUseTimer()
     }
 
     private suspend fun checkPhoneUseWarning() {
-        if (warningShown) return
         val goal = dao.getActiveGoal().firstOrNull() ?: return
-        val warningSeconds = goal.warningAfterMinutes * 60L
-        if (_phoneUseSeconds.value >= warningSeconds) {
-            warningShown = true
-            showPhoneUseWarning(_phoneUseSeconds.value)
+        val warningIntervalSeconds = goal.warningAfterMinutes * 60L
+        if (warningIntervalSeconds <= 0) return
+
+        val currentUseSeconds = _phoneUseSeconds.value
+        if (currentUseSeconds - lastWarnedAtSeconds >= warningIntervalSeconds) {
+            lastWarnedAtSeconds = currentUseSeconds
+            showPhoneUseWarning(currentUseSeconds)
         }
     }
 
@@ -212,14 +411,17 @@ class PhoneAwayService : Service() {
         val minutes = seconds / 60
         val notification = NotificationCompat.Builder(this, WARNING_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_warning)
-            .setContentTitle("\u23F0 Time to take a break!")
-            .setContentText("You've been on your phone for $minutes min. Put it down!")
+            .setContentTitle("⚠️ You've been on your phone for ${minutes}m!")
+            .setContentText("Put it down to keep your streak going.")
+            .setStyle(NotificationCompat.BigTextStyle()
+                .bigText("You've been using your phone continuously for $minutes minutes. " +
+                         "Lock the screen and put it down to log an away session!"))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(createPendingIntent())
             .build()
         val nm = getSystemService(NotificationManager::class.java)
-        nm.notify(WARNING_NOTIFICATION_ID, notification)
+        nm.notify(WARNING_NOTIFICATION_ID + (seconds / 60).toInt(), notification)
     }
 
     private fun createNotificationChannels() {
@@ -239,31 +441,273 @@ class PhoneAwayService : Service() {
     }
 
     private fun createIdleNotification(): Notification {
+        val uptimeText = if (_phoneUseSeconds.value > 0)
+            "📱 Using for ${_phoneUseSeconds.value / 60}m • Put phone down to start"
+        else
+            getString(R.string.notif_idle_text)
+
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_phone_away)
             .setContentTitle("PhoneAway")
-            .setContentText("Tracking active \u2022 Put your phone down to start")
+            .setContentText(uptimeText)
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
             .setContentIntent(createPendingIntent())
-            .addAction(
-                R.drawable.ic_stop,
-                "Stop",
-                createStopPendingIntent()
-            )
+            .addAction(R.drawable.ic_stop, getString(R.string.notif_stop_action), createStopPendingIntent())
             .build()
+            .also { it.flags = it.flags or Notification.FLAG_NO_CLEAR }
     }
 
     private fun createTrackingNotification(): Notification {
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_phone_away)
-            .setContentTitle("\uD83C\uDF1F Phone is away!")
-            .setUsesChronometer(true)
-            .setChronometerCountDown(false)
-            .setWhen(screenOffTimestamp)
-            .setShowWhen(true)
-            .setOngoing(true)
-            .setContentIntent(createPendingIntent())
-            .build()
+        return try {
+            val elapsedMillis = System.currentTimeMillis() - screenOffTimestamp
+            val chronoBase = android.os.SystemClock.elapsedRealtime() - elapsedMillis
+            val collapsedViews = RemoteViews(packageName, R.layout.notification_tracking_collapsed).apply {
+                setChronometer(R.id.chrono_away, chronoBase, null, true)
+                setTextViewText(R.id.tv_uptime_time, formatUptimeSeconds(_phoneUseSeconds.value))
+            }
+
+            val expandedViews = buildExpandedRemoteViews()
+
+            NotificationCompat.Builder(this, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_phone_away)
+                .setContentTitle(getString(R.string.notif_tracking_title))
+                .setCustomContentView(collapsedViews)
+                .setCustomBigContentView(expandedViews)
+                .setStyle(NotificationCompat.DecoratedCustomViewStyle())
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setContentIntent(createPendingIntent())
+                .build()
+                .also { notification ->
+                    notification.flags = notification.flags or Notification.FLAG_NO_CLEAR
+                }
+        } catch (e: Exception) {
+            e.printStackTrace()
+            val elapsedSec = (System.currentTimeMillis() - screenOffTimestamp) / 1000L
+            val awayText = "📴 Away: ${formatUptimeSeconds(elapsedSec)} • 📱 Uptime: ${formatUptimeSeconds(_phoneUseSeconds.value)}"
+            NotificationCompat.Builder(this, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_phone_away)
+                .setContentTitle(getString(R.string.notif_tracking_title))
+                .setContentText(awayText)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setContentIntent(createPendingIntent())
+                .addAction(R.drawable.ic_stop, getString(R.string.notif_stop_action), createStopPendingIntent())
+                .build()
+                .also { it.flags = it.flags or Notification.FLAG_NO_CLEAR }
+        }
+    }
+
+    private fun buildExpandedRemoteViews(): RemoteViews {
+        val elapsedMillis = System.currentTimeMillis() - screenOffTimestamp
+        val chronoBase = android.os.SystemClock.elapsedRealtime() - elapsedMillis
+        return RemoteViews(packageName, R.layout.notification_tracking_expanded).apply {
+            setChronometer(R.id.chrono_away_exp, chronoBase, null, true)
+            setTextViewText(R.id.tv_uptime_exp, formatUptimeSeconds(_phoneUseSeconds.value))
+            setTextViewText(R.id.tv_chip_today, "Today ${formatDurationShort(cachedTodayTotalSeconds)}")
+            setTextViewText(R.id.tv_chip_sessions, "${cachedTodaySessionCount} sessions")
+
+            val goalProgress = if (cachedDailyGoalSeconds > 0) {
+                ((cachedTodayTotalSeconds * 100f) / cachedDailyGoalSeconds).toInt().coerceIn(0, 100)
+            } else 0
+            setTextViewText(R.id.tv_chip_goal, "Goal $goalProgress%")
+            setProgressBar(R.id.pb_goal, 100, goalProgress, false)
+
+            val remainSeconds = (cachedDailyGoalSeconds - cachedTodayTotalSeconds).coerceAtLeast(0L)
+            val goalLabel = if (goalProgress >= 100) "✅ Daily goal reached!"
+                            else "🎯 ${remainSeconds / 60} min to goal"
+            setTextViewText(R.id.tv_goal_label, goalLabel)
+
+            setOnClickPendingIntent(R.id.btn_stop, createStopPendingIntent())
+        }
+    }
+
+    private fun updateTrackingNotification() {
+        val nm = getSystemService(NotificationManager::class.java) ?: return
+        val notification = try {
+            val elapsedMillis = System.currentTimeMillis() - screenOffTimestamp
+            val chronoBase = android.os.SystemClock.elapsedRealtime() - elapsedMillis
+            val collapsedViews = RemoteViews(packageName, R.layout.notification_tracking_collapsed).apply {
+                setChronometer(R.id.chrono_away, chronoBase, null, true)
+                setTextViewText(R.id.tv_uptime_time, formatUptimeSeconds(_phoneUseSeconds.value))
+            }
+            val expandedViews = buildExpandedRemoteViews()
+
+            NotificationCompat.Builder(this, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_phone_away)
+                .setContentTitle(getString(R.string.notif_tracking_title))
+                .setCustomContentView(collapsedViews)
+                .setCustomBigContentView(expandedViews)
+                .setStyle(NotificationCompat.DecoratedCustomViewStyle())
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setContentIntent(createPendingIntent())
+                .build()
+                .also { it.flags = it.flags or Notification.FLAG_NO_CLEAR }
+        } catch (e: Exception) {
+            e.printStackTrace()
+            val elapsedSec = (System.currentTimeMillis() - screenOffTimestamp) / 1000L
+            val awayText = "📴 Away: ${formatUptimeSeconds(elapsedSec)} • 📱 Uptime: ${formatUptimeSeconds(_phoneUseSeconds.value)}"
+            NotificationCompat.Builder(this, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_phone_away)
+                .setContentTitle(getString(R.string.notif_tracking_title))
+                .setContentText(awayText)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setContentIntent(createPendingIntent())
+                .addAction(R.drawable.ic_stop, getString(R.string.notif_stop_action), createStopPendingIntent())
+                .build()
+                .also { it.flags = it.flags or Notification.FLAG_NO_CLEAR }
+        }
+
+        nm.notify(NOTIFICATION_ID, notification)
+    }
+
+    private fun updateUptimeInNotification() {
+        val nm = getSystemService(NotificationManager::class.java)
+        if (!_isPhoneAway.value) {
+            nm.notify(NOTIFICATION_ID, createIdleNotification())
+        } else {
+            updateTrackingNotification()
+        }
+    }
+
+    private suspend fun refreshStatsCache() {
+        val todayMidnight = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+
+        val goal = dao.getActiveGoal().firstOrNull()
+        val category = goal?.category ?: "GENERAL"
+
+        cachedTodayTotalSeconds  = dao.getTotalDurationSince(todayMidnight, category).firstOrNull() ?: 0L
+        cachedTodaySessionCount  = dao.getSessionCountSince(todayMidnight, category).firstOrNull() ?: 0
+        cachedTodayLongestSeconds = dao.getLongestSessionSince(todayMidnight, category).firstOrNull() ?: 0L
+        cachedDailyGoalSeconds   = (goal?.dailyTargetMinutes ?: 0) * 60L
+    }
+
+    private fun pushWidgetUpdate() {
+        serviceScope.launch {
+            val cumulativeUptime = userPreferences.todayUptimeSeconds.first()
+            val totalUptime = cumulativeUptime + _phoneUseSeconds.value
+            userPreferences.setWidgetState(
+                awaySeconds   = _elapsedSeconds.value,
+                uptimeSeconds = _phoneUseSeconds.value,
+                todayTotal    = cachedTodayTotalSeconds,
+                sessionCount  = cachedTodaySessionCount,
+                goalSeconds   = cachedDailyGoalSeconds,
+                todayUptimeSeconds = totalUptime,
+                isScreenOff   = _isPhoneAway.value,
+                screenOffTimestamp = screenOffTimestamp,
+                uptimeStartTimestamp = uptimeStartTimestamp
+            )
+            PhoneAwayWidget.updateAll(this@PhoneAwayService)
+        }
+    }
+
+    private fun showCompletionNotification(sessionId: Long, durationSeconds: Long) {
+        serviceScope.launch {
+            val category = userPreferences.selectedCategory.first()
+            val durationText = formatDuration(durationSeconds)
+            
+            // Inflate collapsed layout
+            val collapsedViews = RemoteViews(packageName, R.layout.notification_completed_collapsed).apply {
+                setTextViewText(R.id.tv_completed_duration, durationText)
+                setTextViewText(R.id.tv_completed_category, "Category: ${category.uppercase()}")
+            }
+            
+            // Inflate expanded layout
+            val quotes = listOf(
+                "Great job! You stayed away and got things done.",
+                "Focus is a superpower. You're building it!",
+                "Another successful session. Keep it up!",
+                "Productivity is about focus, not busyness."
+            )
+            val randomQuote = quotes.random()
+            
+            val expandedViews = RemoteViews(packageName, R.layout.notification_completed_expanded).apply {
+                setTextViewText(R.id.tv_completed_duration_exp, durationText)
+                setTextViewText(R.id.tv_completed_category_exp, category.uppercase())
+                setTextViewText(R.id.tv_completed_quote, "\"$randomQuote\"")
+                
+                // Customize Button starts MainActivity
+                val customizeIntent = Intent(this@PhoneAwayService, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                }
+                val customizePendingIntent = PendingIntent.getActivity(
+                    this@PhoneAwayService, 10, customizeIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                setOnClickPendingIntent(R.id.btn_customize, customizePendingIntent)
+                
+                // Ignore Button starts Service with ACTION_IGNORE_SESSION and EXTRA_SESSION_ID
+                val ignoreIntent = Intent(this@PhoneAwayService, PhoneAwayService::class.java).apply {
+                    action = ACTION_IGNORE_SESSION
+                    putExtra(EXTRA_SESSION_ID, sessionId)
+                }
+                val ignorePendingIntent = PendingIntent.getService(
+                    this@PhoneAwayService, 11, ignoreIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                setOnClickPendingIntent(R.id.btn_ignore, ignorePendingIntent)
+            }
+            
+            val notification = NotificationCompat.Builder(this@PhoneAwayService, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_phone_away)
+                .setContentTitle("Focus Session Completed!")
+                .setCustomContentView(collapsedViews)
+                .setCustomBigContentView(expandedViews)
+                .setStyle(NotificationCompat.DecoratedCustomViewStyle())
+                .setAutoCancel(true)
+                .setContentIntent(createPendingIntent())
+                .build()
+                
+            val nm = getSystemService(NotificationManager::class.java)
+            nm.notify(COMPLETION_NOTIFICATION_ID, notification)
+        }
+    }
+
+    private fun formatDuration(seconds: Long): String {
+        val h = seconds / 3600
+        val m = (seconds % 3600) / 60
+        val s = seconds % 60
+        return if (h > 0) "%02d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        // Schedule an alarm 1 second later to restart the service if tracking is enabled
+        val restartIntent = Intent(this, PhoneAwayService::class.java).apply {
+            action = ACTION_START
+        }
+        val pi = PendingIntent.getService(
+            this, 2, restartIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val am = getSystemService(AlarmManager::class.java)
+        // Use setAndAllowWhileIdle to avoid requiring SCHEDULE_EXACT_ALARM permission on Android 13+
+        if (am != null) {
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + 1000L, pi)
+        }
+    }
+
+    private fun formatUptimeSeconds(seconds: Long): String {
+        val h = seconds / 3600
+        val m = (seconds % 3600) / 60
+        val s = seconds % 60
+        return if (h > 0) "%02d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
+    }
+
+    private fun formatDurationShort(seconds: Long): String {
+        val h = seconds / 3600
+        val m = (seconds % 3600) / 60
+        return when {
+            h > 0  -> "${h}h ${m}m"
+            m > 0  -> "${m}m"
+            else   -> "${seconds}s"
+        }
     }
 
     private fun createPendingIntent(): PendingIntent {
@@ -293,11 +737,10 @@ class PhoneAwayService : Service() {
         try {
             unregisterReceiver(screenStateReceiver)
         } catch (_: IllegalArgumentException) {}
-        // Bug fix #1: Save tracking state BEFORE cancelling the scope.
-        // Previously, serviceScope.launch after serviceScope.cancel() silently did nothing.
-        runBlocking {
-            userPreferences.setTrackingEnabled(false)
-        }
+        // DO NOT call setTrackingEnabled(false) here.
+        // onDestroy is called for BOTH user-stop AND system kills.
+        // Clearing the flag here prevents BootReceiver and WatchdogWorker from restarting tracking.
+        // The flag is only cleared in the ACTION_STOP handler (user-initiated stop).
         serviceScope.cancel()
     }
 }

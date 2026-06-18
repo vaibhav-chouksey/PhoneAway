@@ -1,3 +1,7 @@
 <resources>
     <string name="app_name">PhoneAway</string>
+    <string name="notif_tracking_title">Phone is Away!</string>
+    <string name="notif_idle_text">Tracking active • Put your phone down to start</string>
+    <string name="notif_stop_action">Stop &amp; End Session</string>
+    <string name="widget_description">Shows your PhoneAway session stats at a glance</string>
 </resources>

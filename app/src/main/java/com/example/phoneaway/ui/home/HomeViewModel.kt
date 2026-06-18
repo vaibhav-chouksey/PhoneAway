@@ -7,6 +7,7 @@ import android.content.ServiceConnection
 import android.os.IBinder
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.phoneaway.PhoneAwayApplication
 import com.example.phoneaway.data.db.PhoneAwayDao
 import com.example.phoneaway.data.db.PhoneAwaySession
 import com.example.phoneaway.data.db.UserGoal
@@ -20,6 +21,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.util.Calendar
@@ -30,6 +33,8 @@ data class HomeUiState(
     val isPhoneAway: Boolean = false,
     val elapsedSeconds: Long = 0L,
     val lastSessionDuration: Long = 0L,
+    val lastSessionId: Long = -1L,
+    val lastSessionCategory: String = "GENERAL",
     val showWelcomeBack: Boolean = false,
     val todayTotalSeconds: Long = 0L,
     val todaySessionCount: Int = 0,
@@ -38,6 +43,7 @@ data class HomeUiState(
     val activeGoal: UserGoal? = null,
     val selectedCategory: String = "GENERAL",
     val phoneUseSeconds: Long = 0L,
+    val todayUptimeSeconds: Long = 0L,
 )
 
 @HiltViewModel
@@ -90,6 +96,9 @@ class HomeViewModel @Inject constructor(
             action = PhoneAwayService.ACTION_START
         }
         context.startForegroundService(intent)
+        // Also establish the application-level persistent binding
+        (context.applicationContext as PhoneAwayApplication).bindServicePersistently()
+        
         if (!isBound) bindToService()
         _uiState.value = _uiState.value.copy(isTrackingActive = true)
     }
@@ -102,6 +111,9 @@ class HomeViewModel @Inject constructor(
             action = PhoneAwayService.ACTION_STOP
         }
         context.startService(intent)
+        // Release the application-level binding
+        (context.applicationContext as PhoneAwayApplication).unbindServicePersistently()
+
         if (isBound) {
             context.unbindService(serviceConnection)
             isBound = false
@@ -110,7 +122,32 @@ class HomeViewModel @Inject constructor(
     }
 
     fun dismissWelcomeBack() {
-        _uiState.value = _uiState.value.copy(showWelcomeBack = false)
+        viewModelScope.launch {
+            userPreferences.setShowWelcomeBack(false)
+            _uiState.value = _uiState.value.copy(showWelcomeBack = false)
+        }
+    }
+
+    fun updateLastSessionCategory(category: SessionCategory) {
+        val id = _uiState.value.lastSessionId
+        if (id != -1L) {
+            viewModelScope.launch {
+                dao.updateSessionCategory(id, category.name)
+                _uiState.value = _uiState.value.copy(lastSessionCategory = category.name)
+            }
+        }
+    }
+
+    fun ignoreLastSession() {
+        val id = _uiState.value.lastSessionId
+        if (id != -1L) {
+            viewModelScope.launch {
+                dao.deleteSession(id)
+                userPreferences.setShowWelcomeBack(false)
+                userPreferences.setLastSessionId(-1L)
+                _uiState.value = _uiState.value.copy(showWelcomeBack = false, lastSessionId = -1L)
+            }
+        }
     }
 
     fun setCategory(category: SessionCategory) {
@@ -138,17 +175,7 @@ class HomeViewModel @Inject constructor(
         val svc = service ?: return
         viewModelScope.launch {
             svc.isPhoneAway.collect { away ->
-                val wasAway = _uiState.value.isPhoneAway
-                if (wasAway && !away && _uiState.value.elapsedSeconds > 5) {
-                    // Phone just came back — show welcome screen
-                    _uiState.value = _uiState.value.copy(
-                        isPhoneAway = false,
-                        showWelcomeBack = true,
-                        lastSessionDuration = _uiState.value.elapsedSeconds
-                    )
-                } else {
-                    _uiState.value = _uiState.value.copy(isPhoneAway = away)
-                }
+                _uiState.value = _uiState.value.copy(isPhoneAway = away)
             }
         }
         viewModelScope.launch {
@@ -159,11 +186,6 @@ class HomeViewModel @Inject constructor(
         viewModelScope.launch {
             svc.phoneUseSeconds.collect { useSeconds ->
                 _uiState.value = _uiState.value.copy(phoneUseSeconds = useSeconds)
-            }
-        }
-        viewModelScope.launch {
-            svc.lastSessionDuration.collect { dur ->
-                if (dur > 0) _uiState.value = _uiState.value.copy(lastSessionDuration = dur)
             }
         }
     }
@@ -216,10 +238,39 @@ class HomeViewModel @Inject constructor(
         }
         viewModelScope.launch {
             userPreferences.isTrackingEnabled.collect { enabled ->
+                _uiState.value = _uiState.value.copy(isTrackingActive = enabled)
                 if (enabled) {
-                    _uiState.value = _uiState.value.copy(isTrackingActive = true)
                     if (!isBound) bindToService()
+                } else {
+                    unbindFromService()
                 }
+            }
+        }
+        viewModelScope.launch {
+            userPreferences.todayUptimeSeconds.collect { uptime ->
+                _uiState.value = _uiState.value.copy(todayUptimeSeconds = uptime)
+            }
+        }
+        viewModelScope.launch {
+            userPreferences.showWelcomeBack.collect { show ->
+                _uiState.value = _uiState.value.copy(showWelcomeBack = show)
+            }
+        }
+        viewModelScope.launch {
+            userPreferences.lastSessionId.collect { id ->
+                _uiState.value = _uiState.value.copy(lastSessionId = id)
+                if (id != -1L) {
+                    // Find the category of the last session from our recent sessions
+                    val session = dao.getRecentSessions(10).firstOrNull()?.find { it.id == id }
+                    if (session != null) {
+                        _uiState.value = _uiState.value.copy(lastSessionCategory = session.category)
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            userPreferences.lastSessionDuration.collect { duration ->
+                _uiState.value = _uiState.value.copy(lastSessionDuration = duration)
             }
         }
     }
