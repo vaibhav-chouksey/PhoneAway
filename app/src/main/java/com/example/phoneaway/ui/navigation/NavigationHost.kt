@@ -48,6 +48,7 @@ fun NavigationHost(
             )
             AppDestination.Insights -> InsightsTab(
                 uiState = uiState,
+                viewModel = viewModel,
             )
             AppDestination.Profile -> ProfileTab(
                 onSignInRequested = onShowAuth,

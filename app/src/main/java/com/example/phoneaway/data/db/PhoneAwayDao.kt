@@ -55,4 +55,17 @@ interface PhoneAwayDao {
 
     @Query("UPDATE user_goals SET isActive = 0")
     suspend fun deactivateAllGoals()
+
+    // Phone Use Sessions & App Usage
+    @Insert
+    suspend fun insertUseSession(session: PhoneUseSession): Long
+
+    @Insert
+    suspend fun insertAppUsageDetails(details: List<AppUsageDetail>)
+
+    @Query("SELECT * FROM phone_use_sessions ORDER BY startTime DESC")
+    fun getAllUseSessions(): Flow<List<PhoneUseSession>>
+
+    @Query("SELECT packageName, appName, SUM(durationSeconds) as durationSeconds FROM app_usage_details GROUP BY packageName, appName ORDER BY durationSeconds DESC")
+    fun getAggregateAppUsage(): Flow<List<AppUsageAggregate>>
 }

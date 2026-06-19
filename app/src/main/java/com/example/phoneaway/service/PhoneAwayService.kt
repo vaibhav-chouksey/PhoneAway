@@ -19,6 +19,8 @@ import com.example.phoneaway.MainActivity
 import com.example.phoneaway.R
 import com.example.phoneaway.data.db.PhoneAwayDao
 import com.example.phoneaway.data.db.PhoneAwaySession
+import com.example.phoneaway.data.db.PhoneUseSession
+import com.example.phoneaway.data.db.AppUsageDetail
 import com.example.phoneaway.data.preferences.UserPreferences
 import com.example.phoneaway.widget.PhoneAwayWidget
 import dagger.hilt.android.AndroidEntryPoint
@@ -275,19 +277,44 @@ class PhoneAwayService : Service() {
             // Already in screen-off/away state. Do nothing.
             return
         }
+        val startTime = uptimeStartTimestamp
+        val endTime = System.currentTimeMillis()
+        val uptimeSessionSeconds = _phoneUseSeconds.value
+
         keyguardCheckJob?.cancel()
         keyguardCheckJob = null
         uptimeStartTimestamp = 0L
 
         // Stop phone-use timer
         phoneUseTimerJob?.cancel()
-        val uptimeSessionSeconds = _phoneUseSeconds.value
         _phoneUseSeconds.value = 0L
         lastWarnedAtSeconds = 0L
 
         if (uptimeSessionSeconds > 0) {
             serviceScope.launch {
                 userPreferences.addUptimeSeconds(uptimeSessionSeconds)
+                if (startTime > 0L) {
+                    val useSession = PhoneUseSession(
+                        startTime = startTime,
+                        endTime = endTime,
+                        durationSeconds = uptimeSessionSeconds
+                    )
+                    val sessionId = dao.insertUseSession(useSession)
+                    if (hasUsageStatsPermission(this@PhoneAwayService)) {
+                        val appUsage = getAppUsageDuring(startTime, endTime)
+                        val details = appUsage.map { (pkg, durationMs) ->
+                            AppUsageDetail(
+                                sessionId = sessionId,
+                                packageName = pkg,
+                                appName = getAppName(this@PhoneAwayService, pkg),
+                                durationSeconds = durationMs / 1000L
+                            )
+                        }
+                        if (details.isNotEmpty()) {
+                            dao.insertAppUsageDetails(details)
+                        }
+                    }
+                }
             }
         }
 
@@ -742,5 +769,76 @@ class PhoneAwayService : Service() {
         // Clearing the flag here prevents BootReceiver and WatchdogWorker from restarting tracking.
         // The flag is only cleared in the ACTION_STOP handler (user-initiated stop).
         serviceScope.cancel()
+    }
+
+    private fun hasUsageStatsPermission(context: Context): Boolean {
+        val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as android.app.AppOpsManager
+        val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            appOps.unsafeCheckOpNoThrow(
+                android.app.AppOpsManager.OPSTR_GET_USAGE_STATS,
+                android.os.Process.myUid(),
+                context.packageName
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            appOps.checkOpNoThrow(
+                android.app.AppOpsManager.OPSTR_GET_USAGE_STATS,
+                android.os.Process.myUid(),
+                context.packageName
+            )
+        }
+        return mode == android.app.AppOpsManager.MODE_ALLOWED
+    }
+
+    private fun getAppUsageDuring(startTime: Long, endTime: Long): Map<String, Long> {
+        val usm = getSystemService(Context.USAGE_STATS_SERVICE) as android.app.usage.UsageStatsManager
+        val events = try {
+            usm.queryEvents(startTime, endTime)
+        } catch (e: Exception) {
+            return emptyMap()
+        }
+        val event = android.app.usage.UsageEvents.Event()
+        val appDurations = mutableMapOf<String, Long>()
+        val lastEventTime = mutableMapOf<String, Long>()
+
+        while (events.hasNextEvent()) {
+            events.getNextEvent(event)
+            val pkg = event.packageName
+            val time = event.timeStamp
+            val type = event.eventType
+
+            if (type == android.app.usage.UsageEvents.Event.ACTIVITY_RESUMED) {
+                lastEventTime[pkg] = time
+            } else if (type == android.app.usage.UsageEvents.Event.ACTIVITY_PAUSED || 
+                       type == android.app.usage.UsageEvents.Event.ACTIVITY_STOPPED) {
+                val start = lastEventTime[pkg]
+                if (start != null) {
+                    val dur = time - start
+                    if (dur > 0) {
+                        appDurations[pkg] = (appDurations[pkg] ?: 0L) + dur
+                    }
+                    lastEventTime.remove(pkg)
+                }
+            }
+        }
+        for ((pkg, start) in lastEventTime) {
+            val dur = endTime - start
+            if (dur > 0) {
+                appDurations[pkg] = (appDurations[pkg] ?: 0L) + dur
+            }
+        }
+
+        val ignoredPackages = setOf("android", "com.android.systemui", packageName)
+        return appDurations.filterKeys { it !in ignoredPackages && !it.contains("launcher") }
+    }
+
+    private fun getAppName(context: Context, packageName: String): String {
+        val pm = context.packageManager
+        return try {
+            val info = pm.getApplicationInfo(packageName, 0)
+            pm.getApplicationLabel(info).toString()
+        } catch (e: Exception) {
+            packageName.substringAfterLast('.')
+        }
     }
 }

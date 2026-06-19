@@ -10,6 +10,8 @@ import androidx.lifecycle.viewModelScope
 import com.example.phoneaway.PhoneAwayApplication
 import com.example.phoneaway.data.db.PhoneAwayDao
 import com.example.phoneaway.data.db.PhoneAwaySession
+import com.example.phoneaway.data.db.PhoneUseSession
+import com.example.phoneaway.data.db.AppUsageAggregate
 import com.example.phoneaway.data.db.UserGoal
 import com.example.phoneaway.data.model.SessionCategory
 import com.example.phoneaway.data.preferences.UserPreferences
@@ -44,6 +46,9 @@ data class HomeUiState(
     val selectedCategory: String = "GENERAL",
     val phoneUseSeconds: Long = 0L,
     val todayUptimeSeconds: Long = 0L,
+    val appUsageAggregates: List<AppUsageAggregate> = emptyList(),
+    val useSessions: List<PhoneUseSession> = emptyList(),
+    val hasUsagePermission: Boolean = false,
 )
 
 @HiltViewModel
@@ -74,6 +79,7 @@ class HomeViewModel @Inject constructor(
 
     init {
         observeDbState()
+        checkUsagePermission()
     }
 
     fun bindToService() {
@@ -148,6 +154,26 @@ class HomeViewModel @Inject constructor(
                 _uiState.value = _uiState.value.copy(showWelcomeBack = false, lastSessionId = -1L)
             }
         }
+    }
+
+    fun checkUsagePermission() {
+        val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as android.app.AppOpsManager
+        val mode = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            appOps.unsafeCheckOpNoThrow(
+                android.app.AppOpsManager.OPSTR_GET_USAGE_STATS,
+                android.os.Process.myUid(),
+                context.packageName
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            appOps.checkOpNoThrow(
+                android.app.AppOpsManager.OPSTR_GET_USAGE_STATS,
+                android.os.Process.myUid(),
+                context.packageName
+            )
+        }
+        val hasPerm = mode == android.app.AppOpsManager.MODE_ALLOWED
+        _uiState.value = _uiState.value.copy(hasUsagePermission = hasPerm)
     }
 
     fun setCategory(category: SessionCategory) {
@@ -271,6 +297,16 @@ class HomeViewModel @Inject constructor(
         viewModelScope.launch {
             userPreferences.lastSessionDuration.collect { duration ->
                 _uiState.value = _uiState.value.copy(lastSessionDuration = duration)
+            }
+        }
+        viewModelScope.launch {
+            dao.getAllUseSessions().collect { sessions ->
+                _uiState.value = _uiState.value.copy(useSessions = sessions)
+            }
+        }
+        viewModelScope.launch {
+            dao.getAggregateAppUsage().collect { aggregates ->
+                _uiState.value = _uiState.value.copy(appUsageAggregates = aggregates)
             }
         }
     }

@@ -6,8 +6,8 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities     = [PhoneAwaySession::class, UserGoal::class],
-    version      = 3,
+    entities     = [PhoneAwaySession::class, UserGoal::class, PhoneUseSession::class, AppUsageDetail::class],
+    version      = 4,
     exportSchema = false,   // keep false — no schema folder needed
 )
 abstract class PhoneAwayDatabase : RoomDatabase() {
